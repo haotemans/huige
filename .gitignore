@@ -1,0 +1,26 @@
+# Local build and packaging output
+/target/
+/dist/
+/tag-output/
+/assets/app.rc
+/assets/huige.ico
+/assets/huige.res
+/huige.exe
+/huige*.zip
+/Huige*.zip
+
+# Local portable data and installed catalog
+/data/
+/portable.flag
+/tags.sqlite
+/tags.sqlite-shm
+/tags.sqlite-wal
+
+# Local credentials and OS/tool caches
+/.env
+/.env.local
+/.env.*.local
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
