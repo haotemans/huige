@@ -4,6 +4,7 @@ pub mod style;
 pub mod storage;
 pub mod agent;
 pub mod yuntuan;
+pub mod diary;
 pub mod tags;
 pub mod novelai_prompt;
 pub mod artist_presets;

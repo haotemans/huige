@@ -512,7 +512,7 @@ impl Studio {
 
     pub(crate) fn ask_scene_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.scene_agent.clone();
-        if !self.agent_dock_open || self.settings_open || state.read(cx).working || state.read(cx).history {
+        if !self.agent_dock_open || self.settings_open || self.diary.open || state.read(cx).working || state.read(cx).history {
             return;
         }
         let agent = state.read(cx);

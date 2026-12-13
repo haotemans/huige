@@ -13,6 +13,7 @@
 - [云团 Agent](agent/yuntuan.md)
 - [云团设计](design/yuntuan.md)
 - [ADR 0001：云团](adr/0001-yuntuan.md)
+- [ADR 0005：本地云团日记](adr/0005-yuntuan-diary.md)
 - [开发规范](../AGENTS.md)
 
 - [Windows EXE 构建与下载](windows-build.md)
