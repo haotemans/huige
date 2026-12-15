@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use huige_core::sync::{Origin, Store};
 use huige_core::{
-    agent_tools::{ToolCall, ToolContext, dispatch, tool_registry},
+    agent_tools::{SelectedPanel, ToolCall, ToolContext, dispatch, tool_registry},
     tags::TagCatalog,
 };
 use std::ffi::OsString;
@@ -23,12 +23,38 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
             } else {
                 None
             };
-            let current = if matches!(call, ToolCall::ReadSelectedPanel(_)) {
-                Store::local()?.snapshot()?.selected()
+            let state = if matches!(call, ToolCall::ReadSelectedPanel(_)) {
+                Some(Store::local()?.snapshot()?)
             } else {
                 None
             };
-            let selected = current.as_ref().map(|(index, dialogue)| (*index, dialogue));
+            let sample = state
+                .as_ref()
+                .filter(|s| {
+                    s.text
+                        .selected
+                        .is_some_and(|selection| selection.scene.is_none())
+                })
+                .and_then(|s| s.selected());
+            let selected = state
+                .as_ref()
+                .and_then(|s| {
+                    s.selected_story_note()
+                        .map(|(scene, panel, note)| SelectedPanel::Story {
+                            scene,
+                            panel,
+                            note,
+                            version: s.version,
+                        })
+                })
+                .or_else(|| {
+                    sample
+                        .as_ref()
+                        .map(|(index, dialogue)| SelectedPanel::Sample {
+                            index: *index,
+                            dialogue,
+                        })
+                });
             let result = dispatch(
                 call,
                 ToolContext {

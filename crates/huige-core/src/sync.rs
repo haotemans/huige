@@ -47,6 +47,17 @@ pub struct Snapshot {
     pub board: Storyboard,
 }
 impl Snapshot {
+    pub fn selected_story_note(&self) -> Option<(usize, usize, &str)> {
+        let selection = self.text.selected?;
+        let scene = selection.scene?;
+        let note = self
+            .board
+            .scenes()
+            .get(scene.checked_sub(1)?)?
+            .panels
+            .get(selection.panel.checked_sub(1)?)?;
+        Some((scene, selection.panel, note))
+    }
     pub fn selected(&self) -> Option<(usize, Dialogue)> {
         let s = self.text.selected?;
         let p = s.panel.checked_sub(1)?;
@@ -97,6 +108,10 @@ pub enum Command {
         selected: Option<Selection>,
     },
     Undo,
+    /// Undo only the named event, and only if it is still at the top of the undo stack.
+    UndoRevision {
+        version: i64,
+    },
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Event {
@@ -219,11 +234,20 @@ impl Store {
             return Err(conflict());
         }
         let mut undo_of = None;
-        if matches!(change, Change::Edit(Command::Undo)) {
+        if let Change::Edit(Command::Undo | Command::UndoRevision { .. }) = &change {
+            let target = match &change {
+                Change::Edit(Command::UndoRevision { version }) => Some(*version),
+                _ => None,
+            };
             let (id,raw):(i64,String)=tx.query_row(
                 "SELECT version,inverse FROM events WHERE inverse IS NOT NULL ORDER BY version DESC LIMIT 1",
                 [], |r|Ok((r.get(0)?,r.get(1)?))
             ).optional().map_err(Error::other)?.ok_or_else(||Error::other("没有可撤销的修改"))?;
+            if target.is_some_and(|target| target != id) {
+                return Err(Error::other(
+                    "目标修改不再是最近一条可撤销记录，未改动工作室",
+                ));
+            }
             change = serde_json::from_str(&raw)?;
             undo_of = Some(id);
         }
@@ -305,7 +329,9 @@ impl Store {
                     }
                     Some(Change::Board(before))
                 }
-                Command::Undo => return Err(Error::other("无效撤销记录")),
+                Command::Undo | Command::UndoRevision { .. } => {
+                    return Err(Error::other("无效撤销记录"));
+                }
             },
         };
         if matches!(

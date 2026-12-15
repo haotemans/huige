@@ -56,5 +56,30 @@ fn headless_selection_approval_and_cursor() {
             .success()
     );
     assert_eq!(read(&["snapshot"])["version"], 2);
+    for (version, command) in [
+        ("2", r#"{"op":"add_scene"}"#),
+        ("3", r#"{"op":"add_scene"}"#),
+        ("4", r#"{"op":"note","scene":1,"panel":1,"text":"第一幕"}"#),
+        ("5", r#"{"op":"note","scene":2,"panel":1,"text":"第二幕"}"#),
+        ("6", r#"{"op":"select","selected":{"scene":2,"panel":1}}"#),
+    ] {
+        read(&["apply", version, command, "--approve"]);
+    }
+    assert_eq!(
+        read(&tool),
+        json!({"status":"story_panel","scene":2,"panel":1,"note":"第二幕","version":7})
+    );
+    let target = r#"{"op":"undo_revision","version":5}"#;
+    assert!(!run(&["apply", "7", target, "--approve"]).status.success());
+    assert_eq!(read(&tool)["note"], "第二幕");
+    let target = r#"{"op":"undo_revision","version":6}"#;
+    assert!(!run(&["apply", "7", target]).status.success());
+    read(&["apply", "7", target, "--approve"]);
+    assert_eq!(read(&["events", "7"])["undo_of"], 6);
+    assert_eq!(read(&tool)["note"], "");
+    assert_eq!(
+        read(&["snapshot"])["board"]["scenes"][0]["panels"][0],
+        "第一幕"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
