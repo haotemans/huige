@@ -113,13 +113,14 @@ impl GenerationSettings {
     pub fn panel(&self, cx: &mut Context<Studio>) -> Div {
         let value = self.cfg.read(cx).value().start();
         let preset_style = ButtonCustomVariant::new(cx)
-            .color(rgb(theme::TOOLBAR).into())
+            .color(gpui::rgba(theme::GLASS_CARD).into())
             .foreground(rgb(theme::TEXT).into())
-            .border(rgb(theme::BORDER).into())
+            .border(gpui::rgba(theme::GLASS_HAIRLINE).into())
             .hover(rgb(theme::SELECTED).into());
         let selected_style = preset_style
             .color(rgb(theme::SELECTED).into())
-            .foreground(rgb(theme::ACCENT).into());
+            .foreground(rgb(theme::ACCENT_TEXT).into())
+            .border(rgb(theme::ACCENT).into());
         let presets = NovelAiResolution::ALL
             .into_iter()
             .enumerate()
@@ -140,14 +141,29 @@ impl GenerationSettings {
                     .custom(style)
                     .flex_1()
                     .min_w_0()
-                    .h(px(38.))
+                    .h(px(52.))
+                    .rounded(px(10.))
                     .child(
                         div()
-                            .w(px(shape_width))
-                            .h(px(shape_height))
-                            .rounded(px(2.))
-                            .border_1()
-                            .border_color(rgb(outline)),
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w(px(shape_width))
+                                    .h(px(shape_height))
+                                    .rounded(px(3.))
+                                    .border_2()
+                                    .border_color(rgb(outline)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .child(label),
+                            ),
                     )
                     .tooltip(format!("{label} · {width} × {height}"))
                     .on_click(cx.listener(move |this, _, _, cx| {

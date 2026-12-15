@@ -51,8 +51,8 @@ impl Studio {
         let editable = view.connection_editable();
         let form = div().w(px(form_width(viewport))).flex().flex_col().gap_3()
             .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("对话模型"))
-            .child(div().w_full().flex().flex_col().gap_3().p_3().rounded(px(8.))
-                .border_1().border_color(rgb(theme::BORDER)).bg(rgb(theme::SURFACE))
+            .child(div().w_full().flex().flex_col().gap_3().p_4().rounded(px(14.))
+                .border_1().border_color(gpui::rgba(theme::GLASS_HAIRLINE)).bg(gpui::rgba(theme::GLASS_CARD)).shadow(theme::card_shadow())
                 .child(field("服务地址（HTTPS）", endpoint, editable))
                 .child(field("API Key", key, editable))
                 .child(field("模型 ID", model, editable))
@@ -64,9 +64,10 @@ impl Studio {
                 .child("这里只配置创作助手，不是生图接口。填写不联网；发送对话时才调用，可能计费，不上传图片。"));
         div()
             .size_full()
+            .font_family(self.ui_font.clone())
             .flex()
             .flex_col()
-            .bg(rgb(theme::TOOLBAR))
+            .bg(gpui::rgba(theme::GLASS_WINDOW))
             .text_color(rgb(theme::TEXT))
             .child(
                 div()
@@ -78,7 +79,7 @@ impl Studio {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgb(theme::BORDER))
-                    .bg(rgb(theme::SURFACE))
+                    .bg(gpui::rgba(theme::GLASS_BAR))
                     .child(
                         Button::new("close-app-settings")
                             .small()
