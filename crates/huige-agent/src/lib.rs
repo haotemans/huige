@@ -1,5 +1,6 @@
 //! Creation tasks: build scoped input, call a provider, and return unwritten proposals.
 pub mod creation_task;
+pub mod proposal_recovery;
 use huige_core::scene_plan::{ScenePlan, SceneSnapshot};
 use huige_provider::{ChatCompletions, TextProvider};
 use serde::Deserialize;

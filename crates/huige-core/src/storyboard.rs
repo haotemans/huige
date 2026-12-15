@@ -4,9 +4,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::panel_canvas::PanelCanvas;
 use std::{collections::BTreeMap, io, path::Path};
 
-const MAX_SCENES: usize = 100;
+pub(crate) const MAX_SCENES: usize = 100;
 pub(crate) const MAX_PANELS: usize = 100;
-const MAX_NOTE: usize = 8_000;
+pub(crate) const MAX_NOTE: usize = 8_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

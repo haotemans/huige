@@ -1,18 +1,29 @@
 //! Typed scene proposals and receipts used by any host. No network.
-use crate::storyboard::MAX_PANELS;
+use crate::storyboard::{MAX_NOTE, MAX_PANELS, MAX_SCENES};
 use std::{collections::BTreeMap,io};
 use crate::panel_canvas::PanelCanvas;
 
 const MAX_NEW: usize = 12;
 const MAX_DETAIL: usize = 1_500;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SceneSnapshot {
     pub(crate) index: usize,
     pub(crate) notes: Vec<String>,
     pub(crate) canvases: BTreeMap<usize,PanelCanvas>,
 }
 impl SceneSnapshot {
+    pub fn validate(&self) -> io::Result<()> {
+        if self.index >= MAX_SCENES || self.notes.is_empty() || self.notes.len() > MAX_PANELS
+            || self.notes.iter().any(|note| note.chars().count() > MAX_NOTE)
+            || self.canvases.keys().any(|&panel| panel >= self.notes.len())
+        {
+            return Err(io::Error::other("分镜快照无效"));
+        }
+        for canvas in self.canvases.values() { canvas.validate()?; }
+        Ok(())
+    }
     pub fn scene_number(&self) -> usize { self.index + 1 }
     pub fn existing_count(&self) -> usize { self.notes.len() }
     pub fn notes(&self) -> &[String] { &self.notes }

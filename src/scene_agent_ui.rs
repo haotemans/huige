@@ -42,6 +42,7 @@ pub(crate) struct SceneAgent {
     working: bool,
     running_target: Option<String>,
     pending: Option<TaskResult>,
+    pending_id: Option<i64>,
     cancel: Option<Arc<AtomicBool>>,
     prompt_receipt: Option<(IllustrationSnapshot, IllustrationSnapshot)>,
     receipt: Option<ScenePlanReceipt>,
@@ -77,7 +78,14 @@ impl SceneAgent {
         });
         let journal_path = LocalStore::default_root().map(|p| p.join("agent/creation-session.sqlite"));
         let history = journal_path.as_deref().map(creation_journal::load).transpose();
-        let journal_error = history.is_err();
+        let recovered = journal_path.as_deref().map(creation_journal::load_pending).transpose();
+        let pending_id = recovered.as_ref().ok().and_then(|r| r.as_ref()?.as_ref().map(|p| p.id));
+        let restored = recovered.map(|r| r.flatten()).and_then(|record| {
+            record.map(|p| huige_agent::proposal_recovery::decode(&p.payload)).transpose()
+        });
+        let journal_error = history.is_err() || restored.is_err();
+        let pending = restored.ok().flatten();
+        let notice = pending.as_ref().map(|_| "已恢复待确认提案，未自动应用".into());
         Self {
             endpoint,
             key,
@@ -96,11 +104,12 @@ impl SceneAgent {
             dialogue_receipt: None,
             working: false,
             running_target: None,
-            pending: None,
+            pending,
+            pending_id,
             cancel: None,
             prompt_receipt: None,
             receipt: None,
-            notice: None,
+            notice,
             session_id: None,
             transcript: Default::default(),
             archive: Vec::new(),
@@ -131,6 +140,35 @@ impl SceneAgent {
         } else {
             "Agent"
         }
+    }
+
+    fn keep_pending(&mut self, plan: TaskResult) -> std::io::Result<()> {
+        let path = self.journal_path.as_deref()
+            .ok_or_else(|| std::io::Error::other("找不到本地提案目录"))?;
+        let payload = huige_agent::proposal_recovery::encode(&plan)?;
+        huige_agent::proposal_recovery::decode(&payload)?;
+        self.pending_id = creation_journal::replace_pending(path, self.pending_id, Some(&payload))?;
+        self.pending = Some(plan);
+        Ok(())
+    }
+
+    // Consume before calling any editor write. A crash between these steps fails closed:
+    // an approval in progress is never replayed automatically at startup.
+    fn consume_pending(&mut self) -> std::io::Result<()> {
+        let path = self.journal_path.as_deref()
+            .ok_or_else(|| std::io::Error::other("找不到本地提案目录"))?;
+        let id = self.pending_id.ok_or_else(|| std::io::Error::other("找不到已保存的提案"))?;
+        creation_journal::replace_pending(path, Some(id), None)?;
+        self.pending_id = None;
+        self.pending = None;
+        Ok(())
+    }
+
+    fn retry_pending(&mut self, plan: TaskResult, error: std::io::Error) {
+        self.notice = Some(match self.keep_pending(plan) {
+            Ok(()) => error.to_string().into(),
+            Err(save) => format!("{error}。提案未能重新保存：{save}").into(),
+        });
     }
 
     fn outcome(&mut self, status: &str) {
@@ -690,17 +728,23 @@ impl Studio {
                                     negative.as_deref().unwrap_or("保持原样")
                                 ),
                             };
-                            view.conversation.push(question, answer.clone());
                             if matches!(plan.draft, TaskDraft::Reply(_)) {
+                                view.conversation.push(question, answer.clone());
                                 view.message(Speaker::Assistant, answer);
+                                view.notice = None;
                             } else {
-                                view.message(
-                                    Speaker::Assistant,
-                                    "提案准备好了。你可以确认应用，也可以继续告诉我怎么调整。".into(),
-                                );
-                                view.pending = Some(plan);
+                                match view.keep_pending(plan) {
+                                    Ok(()) => {
+                                        view.conversation.push(question, answer);
+                                        view.message(
+                                            Speaker::Assistant,
+                                            "提案准备好了。你可以确认应用，也可以继续告诉我怎么调整。".into(),
+                                        );
+                                        view.notice = None;
+                                    }
+                                    Err(e) => view.notice = Some(format!("没有保存新提案：{e}").into()),
+                                }
                             }
-                            view.notice = None;
                         }
                         Err(error) => {
                             view.remember("发送失败，上一条消息可在历史中查看。".into());
@@ -722,6 +766,17 @@ impl Studio {
         if state.read(cx).working {
             return;
         }
+        match state.update(cx, |v, _| v.consume_pending()) {
+            Ok(()) => {}
+            Err(e) => {
+                state.update(cx, |v, cx| {
+                    v.notice = Some(e.to_string().into());
+                    cx.notify();
+                });
+                return;
+            }
+        }
+        let retry = result.clone();
         match result.draft {
             TaskDraft::Reply(_) => return,
             TaskDraft::Dialogue { panel, before, text } => {
@@ -730,11 +785,10 @@ impl Studio {
                     match result {
                         Ok(after) => {
                             v.dialogue_receipt = Some((panel, after, before.text));
-                            v.pending = None;
                             v.outcome("已修改示例对白");
                             v.notice = None;
                         }
-                        Err(e) => v.notice = Some(e.to_string().into()),
+                        Err(e) => v.retry_pending(retry, e),
                     }
                     cx.notify();
                 });
@@ -746,11 +800,10 @@ impl Studio {
                     match result {
                         Ok(after) => {
                             view.note_receipt = Some((after, panel, previous));
-                            view.pending = None;
                             view.outcome(&format!("已修改第 {panel} 格备注"));
                             view.notice = None;
                         }
-                        Err(e) => view.notice = Some(e.to_string().into()),
+                        Err(e) => view.retry_pending(retry, e),
                     }
                     cx.notify();
                 });
@@ -760,15 +813,12 @@ impl Studio {
                 state.update(cx, |view, cx| {
                     match result {
                         Ok(receipt) => {
-                            view.pending = None;
                             view.receipt = Some(receipt);
                             let status = format!("已写回 {} 个分镜画布", plan.additions().len());
                             view.outcome(&status);
                             view.notice = Some(status.into());
                         }
-                        Err(error) => {
-                            view.notice = Some(error.to_string().into());
-                        }
+                        Err(error) => view.retry_pending(retry, error),
                     }
                     cx.notify();
                 });
@@ -789,14 +839,11 @@ impl Studio {
                 state.update(cx, |view, cx| {
                     match result {
                         Ok(next) => {
-                            view.pending = None;
                             view.prompt_receipt = Some((before, next));
                             view.outcome("提示词已应用，未出图");
                             view.notice = Some("提示词已应用，未出图".into());
                         }
-                        Err(error) => {
-                            view.notice = Some(error.to_string().into());
-                        }
+                        Err(error) => view.retry_pending(retry, error),
                     }
                     cx.notify();
                 });
@@ -1060,8 +1107,13 @@ fn panel(
                             .child(Button::new("scene-agent-discard").small().ghost().label("丢弃提案").on_click(
                                 move |_, _, cx| {
                                     discard.update(cx, |view, cx| {
-                                        view.pending = None;
-                                        view.outcome("已丢弃提案");
+                                        match view.consume_pending() {
+                                            Ok(()) => {
+                                                view.outcome("已丢弃提案");
+                                                view.notice = None;
+                                            }
+                                            Err(e) => view.notice = Some(e.to_string().into()),
+                                        }
                                         cx.notify();
                                     })
                                 },

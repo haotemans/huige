@@ -8,6 +8,9 @@ pub fn load(path: &Path) -> io::Result<Vec<String>> {
     }
     let db =
         Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(io::Error::other)?;
+    if !db.table_exists(None, "journal").map_err(io::Error::other)? {
+        return Ok(Vec::new());
+    }
     let mut q = db.prepare("SELECT entry FROM journal ORDER BY id ASC LIMIT ?1").map_err(io::Error::other)?;
     let rows = q.query_map([LIMIT as i64], |r| r.get(0)).map_err(io::Error::other)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(io::Error::other)
@@ -107,4 +110,89 @@ fn chat_history_keeps_separate_sessions_and_legacy_entries() {
     assert_eq!(history.len(), 2);
     assert_eq!(history[1].lines, first.lines);
     assert_eq!(load(&path).unwrap(), ["旧记录"]);
+}
+
+/// One recoverable proposal per local studio. IDs are never reused.
+pub struct PendingRecord {
+    pub id: i64,
+    pub payload: String,
+}
+
+const MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
+
+pub fn load_pending(path: &Path) -> io::Result<Option<PendingRecord>> {
+    use rusqlite::OptionalExtension;
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(io::Error::other)?;
+    if !db.table_exists(None, "pending_proposal").map_err(io::Error::other)? {
+        return Ok(None);
+    }
+    db.query_row(
+        "SELECT id, CASE WHEN length(CAST(payload AS BLOB)) <= ?1 THEN payload END
+         FROM pending_proposal WHERE slot=1",
+        [MAX_PENDING_BYTES as i64],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+    )
+    .optional()
+    .map_err(io::Error::other)?
+    .map(|(id, data)| data.map(|payload| PendingRecord { id, payload })
+        .ok_or_else(|| io::Error::other("待确认提案过大，未读取")))
+    .transpose()
+}
+
+/// Compare-and-swap. Pass `None` as payload to consume or discard the exact record.
+pub fn replace_pending(path: &Path, expected: Option<i64>, payload: Option<&str>) -> io::Result<Option<i64>> {
+    use rusqlite::OptionalExtension;
+    if payload.is_some_and(|value| value.is_empty() || value.len() > MAX_PENDING_BYTES) {
+        return Err(io::Error::other("待确认提案为空或过大"));
+    }
+    fs::create_dir_all(path.parent().ok_or_else(|| io::Error::other("缺少会话目录"))?)?;
+    let mut db = Connection::open(path).map_err(io::Error::other)?;
+    db.busy_timeout(std::time::Duration::from_millis(250)).map_err(io::Error::other)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(io::Error::other)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS pending_proposal(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slot INTEGER UNIQUE NOT NULL CHECK(slot=1),
+            payload TEXT NOT NULL
+        );",
+    ).map_err(io::Error::other)?;
+    let current = tx.query_row("SELECT id FROM pending_proposal WHERE slot=1", [], |r| r.get::<_, i64>(0))
+        .optional().map_err(io::Error::other)?;
+    if current != expected {
+        return Err(io::Error::other("待确认提案已在其他窗口更改，请重开绘格后查看"));
+    }
+    tx.execute("DELETE FROM pending_proposal WHERE slot=1", []).map_err(io::Error::other)?;
+    let id = if let Some(payload) = payload {
+        tx.execute("INSERT INTO pending_proposal(slot,payload) VALUES(1,?1)", [payload]).map_err(io::Error::other)?;
+        Some(tx.last_insert_rowid())
+    } else {
+        None
+    };
+    tx.commit().map_err(io::Error::other)?;
+    Ok(id)
+}
+
+#[test]
+fn pending_record_is_single_use_and_not_part_of_chat_history() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("journal.sqlite");
+    save_chat(&path, None, &Transcript { lines: vec!["历史仍保留".into()] })?;
+    assert!(load_pending(&path)?.is_none());
+    let first = replace_pending(&path, None, Some("first"))?;
+    assert_eq!(load_pending(&path)?.unwrap().payload, "first");
+    assert!(replace_pending(&path, None, Some("other window")).is_err());
+    let second = replace_pending(&path, first, Some("second"))?;
+    assert_ne!(second, first);
+    assert!(replace_pending(&path, first, None).is_err());
+    assert_eq!(load_pending(&path)?.unwrap().id, second.unwrap());
+    replace_pending(&path, second, None)?;
+    assert!(load_pending(&path)?.is_none());
+    assert!(replace_pending(&path, second, None).is_err());
+    assert_eq!(chats(&path)?[0].lines, ["历史仍保留"]);
+    Ok(())
 }
