@@ -165,3 +165,130 @@ fn existing_board_and_selected_note_share_one_transaction() -> Result<()> {
     assert_eq!(cli.apply(4, Undo, Cli)?.board, board);
     Ok(())
 }
+
+#[test]
+fn targeted_undo_preserves_later_manual_write_and_survives_reopen() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("storyboard.sqlite");
+    let mut agent = Store::open(&path)?;
+    let mut gui = Store::open(&path)?;
+    let target = agent
+        .apply(
+            0,
+            Dialogue {
+                panel: 2,
+                text: "助手对白".into(),
+            },
+            Agent,
+        )?
+        .version;
+    let manual = gui
+        .apply(
+            target,
+            Prompt {
+                positive: "我的草稿".into(),
+                negative: "".into(),
+            },
+            Gui,
+        )?
+        .version;
+    drop(agent);
+    let mut resumed = Store::open(&path)?;
+    assert!(
+        resumed
+            .apply(manual, UndoRevision { version: target }, Agent)
+            .is_err()
+    );
+    let saved = gui.snapshot()?;
+    assert_eq!(saved.text.positive, "我的草稿");
+    assert_eq!(saved.text.dialogues.inspect(1).unwrap().text, "助手对白");
+    assert!(gui.events(manual)?.is_empty());
+
+    let cleared = gui
+        .apply(manual, UndoRevision { version: manual }, Gui)?
+        .version;
+    let selected = gui
+        .apply(
+            cleared,
+            Select {
+                selected: Some(Selection {
+                    scene: None,
+                    panel: 2,
+                }),
+            },
+            Gui,
+        )?
+        .version;
+    assert!(
+        resumed
+            .apply(cleared, UndoRevision { version: target }, Agent)
+            .is_err()
+    );
+    let undone = resumed.apply(selected, UndoRevision { version: target }, Agent)?;
+    assert_eq!(
+        undone.selected().unwrap().1.text,
+        huige_core::sync::SAMPLE[1]
+    );
+    assert_eq!(undone.text.selected.unwrap().panel, 2);
+    assert_eq!(gui.events(selected)?[0].undo_of, Some(target));
+    assert!(
+        resumed
+            .apply(undone.version, UndoRevision { version: target }, Agent)
+            .is_err()
+    );
+    assert!(gui.events(undone.version)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn story_note_target_is_unambiguous_between_scenes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("storyboard.sqlite");
+    let mut store = Store::open(&path)?;
+    let mut v = 0;
+    for op in [
+        AddScene,
+        AddScene,
+        Note {
+            scene: 1,
+            panel: 1,
+            text: "第一幕备注".into(),
+        },
+        Note {
+            scene: 2,
+            panel: 1,
+            text: "第二幕备注".into(),
+        },
+        Select {
+            selected: Some(Selection {
+                scene: Some(2),
+                panel: 1,
+            }),
+        },
+    ] {
+        v = store.apply(v, op, Gui)?.version;
+    }
+    let snap = Store::open(&path)?.snapshot()?;
+    let (scene, panel, note) = snap.selected_story_note().unwrap();
+    let tool = huige_core::agent_tools::dispatch(
+        serde_json::from_str(r#"{"name":"read_selected_panel","arguments":{}}"#)?,
+        huige_core::agent_tools::ToolContext {
+            catalog: None,
+            selected: Some(huige_core::agent_tools::SelectedPanel::Story {
+                scene,
+                panel,
+                note,
+                version: snap.version,
+            }),
+        },
+    )
+    .map_err(std::io::Error::other)?;
+    assert_eq!(
+        serde_json::to_value(tool)?,
+        serde_json::json!({
+            "status": "story_panel", "scene": 2, "panel": 1, "note": "第二幕备注", "version": v
+        })
+    );
+    assert!(store.events(v)?.is_empty());
+    Ok(())
+}

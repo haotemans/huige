@@ -3,7 +3,7 @@ use std::process::Command;
 #[test]
 fn bundled_presets_work_without_an_installed_database() {
     let query = |version: &str| {
-        Command::new(env!("CARGO_BIN_EXE_huige-gpui-poc"))
+        Command::new(env!("CARGO_BIN_EXE_huige-cli"))
             .args(["tag", "artist-presets", version, "ciloranko"])
             .output()
             .unwrap()

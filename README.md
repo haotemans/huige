@@ -6,7 +6,7 @@
 
 **[查看 Windows 构建](https://github.com/haotemans/huige/actions/workflows/windows-build.yml)** · [便携版说明](docs/windows-build.md#下载便携版)
 
-在目标提交对应的成功运行中，下载 `huige-windows-portable-x64`，完整解压后双击 `huige.exe`，保留同目录的 `portable.flag` 与 `data`。包内还有启动脚本、说明和素材示例。便携版不会搬动单 EXE 版的原有数据；单 EXE 仍可单独下载。离线词库另下。
+在目标提交对应的成功运行中，下载 `huige-windows-portable-x64`，完整解压后双击 `huige.exe`，保留同目录的 `portable.flag` 与 `data`。包内还有启动脚本、说明、素材示例和供 Agent 使用的独立 `huige-cli.exe`。便携版不会搬动单 EXE 版的原有数据；单 EXE 仍可单独下载。离线词库另下。
 
 ## 打开后从哪开始
 

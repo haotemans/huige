@@ -32,6 +32,8 @@ jobs:
           $res = (Resolve-Path assets/huige.res).Path
           cargo rustc --release --locked -- -C "link-arg=$res"
           if ($LASTEXITCODE -ne 0) { throw 'Rust build failed' }
+          cargo build --release --locked -p huige-cli
+          if ($LASTEXITCODE -ne 0) { throw 'CLI build failed' }
       - shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist
@@ -49,6 +51,7 @@ jobs:
           $pack = Join-Path $PWD 'dist/portable'
           New-Item -ItemType Directory -Force "$pack/data", "$pack/examples" | Out-Null
           Copy-Item dist/huige.exe "$pack/huige.exe"
+          Copy-Item target/release/huige-cli.exe "$pack/huige-cli.exe"
           Copy-Item scripts/portable/Start-Huige.cmd "$pack/Start-Huige.cmd"
           Copy-Item scripts/portable/Install-Tags.cmd "$pack/Install-Tags.cmd"
           Copy-Item docs/windows-portable.txt "$pack/README.txt"
@@ -89,4 +92,15 @@ jobs:
           $actual = & $app --data-dir
           if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) {
             throw "Downloaded portable bundle did not use its own data directory: $actual"
+          }
+          $cli = (Resolve-Path 'portable-check/huige-cli.exe').Path
+          $cliDir = & $cli --data-dir
+          if ($LASTEXITCODE -ne 0 -or $cliDir -ne $expected) {
+            throw "Downloaded CLI and desktop resolve different data directories: $cliDir"
+          }
+          $json = & $cli agent snapshot
+          if ($LASTEXITCODE -ne 0) { throw 'Downloaded CLI could not read the portable studio' }
+          $snapshot = $json | ConvertFrom-Json
+          if ($snapshot.version -ne 0 -or $null -eq $snapshot.board) {
+            throw 'Downloaded CLI returned an invalid initial snapshot'
           }

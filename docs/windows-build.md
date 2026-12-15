@@ -11,7 +11,7 @@ $RunId = Read-Host '输入 Windows EXE 的 Actions 运行编号'
 gh run download $RunId -R haotemans/huige -n huige-windows-portable-x64 -D dist/portable
 ```
 
-便携版以 EXE 同目录的 `portable.flag` 为标记，素材、出图、分镜与词库留在 `data`，GUI 导出到 `data/exports`。便携模式不采用可能指向其他目录的 `HUIGE_TAG_DB`，也不会迁移普通版在 `%LOCALAPPDATA%\Huige` 中的数据。搬家前先关闭程序，再复制整个目录；升级时解压到新目录并保留旧版 `data`。运行 `huige.exe --data-dir` 可查看当前数据目录。CI 使用移到含空格路径的 EXE 核对带与不带标记时的数据目录，不等同于打开 GUI 实机验收。
+便携版以 EXE 同目录的 `portable.flag` 为标记，素材、出图、分镜与词库留在 `data`，GUI 导出到 `data/exports`。便携模式不采用可能指向其他目录的 `HUIGE_TAG_DB`，也不会迁移普通版在 `%LOCALAPPDATA%\Huige` 中的数据。搬家前先关闭程序，再复制整个目录；升级时解压到新目录并保留旧版 `data`。运行 `huige.exe --data-dir` 或 `huige-cli.exe --data-dir` 可查看当前数据目录。同一便携包中的两个程序使用同一个 `data`，不要只把 CLI 单独移动到另一个目录。CI 使用移到含空格路径的 EXE 核对带与不带标记时的数据目录，不等同于打开 GUI 实机验收。
 
 ## 单 EXE 试用
 

@@ -1,24 +1,21 @@
 mod page;
 mod workspace;
 mod theme;
-mod tag_cli;
 mod tag_panel;
 mod prompt_input;
 mod artist_weights;
 mod generation_settings;
 mod gallery_panel;
-mod gallery_cli;
 mod illustration;
 mod local_agent;
 mod agent_prompt_writer;
-mod agent_cli;
 mod studio_sync;
 use huige_core::sync::{Command,Origin,Store,Snapshot};
 mod storyboard_ui;
 mod scene_agent_ui;
 mod settings_ui;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result};
 use gpui::{App, Application, AssetSource, Bounds, Context, Entity, MouseButton, Point, Pixels, RenderImage, SharedString, Subscription, Window, WindowBounds, WindowOptions, div, img, point, prelude::*, px, rgb, size};
 use gpui_component::{
     Icon, IconName, IndexPath, Root, Sizable,
@@ -413,16 +410,9 @@ impl Render for Studio {
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     if let Some(flag) = args.next() {
-        if flag == "--data-dir" {
-            if args.next().is_some() { bail!("--data-dir 不接受参数"); }
-            let dir = huige_core::storage::LocalStore::default_root().context("找不到本地数据目录")?;
-            println!("{}", dir.display());
-            return Ok(());
+        if flag != "--export-demo" {
+            return huige_cli::run(&flag, args);
         }
-        if flag == "tag" { return tag_cli::run(args); }
-        if flag == "gallery" { return gallery_cli::run(args); }
-        if flag == "agent" { return agent_cli::run(args); }
-        if flag != "--export-demo" { bail!("用法: huige [--data-dir | --export-demo <path.png> | tag <command> | gallery <command> | agent <command>]"); }
         let path = PathBuf::from(args.next().context("请指定输出文件")?);
         let start = Instant::now();
         page::Renderer::new().export(page::SAMPLE, &path)?;

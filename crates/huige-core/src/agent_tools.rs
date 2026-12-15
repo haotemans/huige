@@ -40,9 +40,14 @@ pub enum ToolCall {
     SubmitPromptDraft(PromptDraft),
 }
 
+pub enum SelectedPanel<'a> {
+    Sample { index: usize, dialogue: &'a Dialogue },
+    Story { scene: usize, panel: usize, note: &'a str, version: i64 },
+}
+
 pub struct ToolContext<'a> {
     pub catalog: Option<&'a TagCatalog>,
-    pub selected: Option<(usize, &'a Dialogue)>,
+    pub selected: Option<SelectedPanel<'a>>,
 }
 
 #[derive(Serialize)]
@@ -50,6 +55,7 @@ pub struct ToolContext<'a> {
 pub enum ToolResult {
     Tags { matches: TagResponse },
     Panel { panel: usize, text: String, revision: u64 },
+    StoryPanel { scene: usize, panel: usize, note: String, version: i64 },
     NeedsUserApproval { draft: PromptDraft },
 }
 
@@ -68,7 +74,7 @@ pub fn tool_registry() -> Value {
         },
         {
             "name": "read_selected_panel",
-            "description": "读当前选中漫画分镜的对白和版本；没有活动分镜则失败。",
+            "description": "读当前分镜。示例格返回对白和格版本；自建分镜返回幕、格、备注和工作室版本。",
             "parameters": {"type": "object", "additionalProperties": false}
         },
         {
@@ -113,8 +119,14 @@ pub fn dispatch(call: ToolCall, cx: ToolContext<'_>) -> Result<ToolResult, Strin
             Ok(ToolResult::Tags { matches })
         }
         ToolCall::ReadSelectedPanel(_) => {
-            let (index, snapshot) = cx.selected.ok_or("当前没有选中的漫画分镜。")?;
-            Ok(ToolResult::Panel { panel: index + 1, text: snapshot.text.clone(), revision: snapshot.revision })
+            match cx.selected.ok_or("当前没有选中的漫画分镜。")? {
+                SelectedPanel::Sample { index, dialogue } => Ok(ToolResult::Panel {
+                    panel: index + 1, text: dialogue.text.clone(), revision: dialogue.revision,
+                }),
+                SelectedPanel::Story { scene, panel, note, version } => Ok(ToolResult::StoryPanel {
+                    scene, panel, note: note.to_owned(), version,
+                }),
+            }
         }
         ToolCall::SubmitPromptDraft(mut draft) => {
             draft.positive = draft.positive.trim().to_owned();
@@ -183,7 +195,7 @@ mod tests {
     fn selected_panel_is_read_only_and_comes_from_host() {
         let source = Dialogue { text: "刚改过的对白".into(), revision: 7 };
         let call = ToolCall::ReadSelectedPanel(EmptyArgs {});
-        let r = dispatch(call, ToolContext { catalog: None, selected: Some((2, &source)) }).unwrap();
+        let r = dispatch(call, ToolContext { catalog: None, selected: Some(SelectedPanel::Sample { index: 2, dialogue: &source }) }).unwrap();
         assert!(matches!(r, ToolResult::Panel { panel: 3, revision: 7, .. }));
         assert_eq!(source.text, "刚改过的对白");
     }

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/huige-core", "crates/huige-agent", "crates/huige-provider"]
+members = ["crates/huige-core", "crates/huige-agent", "crates/huige-provider", "apps/cli"]
 resolver = "3"
 
 [dependencies]
@@ -13,6 +13,7 @@ gpui = "=0.2.2"
 gpui-component = "=0.5.1"
 huige-core = { path = "crates/huige-core" }
 huige-agent = { path = "crates/huige-agent" }
+huige-cli = { path = "apps/cli" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 resvg = "0.45"
 serde_json = "1"

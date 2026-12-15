@@ -8,6 +8,8 @@
 4. 搬家时先关闭绘格，再复制整个目录。升级时解压到新目录，
    把旧便携版的整个 data 复制到新版，不要用空 data 覆盖旧库。
 
+huige-cli.exe 可供 Agent 使用，无需打开窗口。请留在便携版目录，与 huige.exe 共用 data。
+
 离线词库（可选）
 此包不包含大型 tags.sqlite。从对应的 Tag library 工作流安装包取得它后，
 拖到 Install-Tags.cmd，或放在 huige.exe 旁后双击 Install-Tags.cmd。

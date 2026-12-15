@@ -13,10 +13,13 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
     let action = action.to_str().context(USAGE)?;
     if action == "license" {
         ensure!(args.next().is_none(), "{USAGE}");
-        println!("{}", serde_json::json!({
-            "source": "https://github.com/amenorira/danbooru-tags-data-zh",
-            "license": include_str!("../crates/huige-core/data/LICENSE-danbooru-tags-data-zh")
-        }));
+        println!(
+            "{}",
+            serde_json::json!({
+                "source": "https://github.com/amenorira/danbooru-tags-data-zh",
+                "license": include_str!("../../../crates/huige-core/data/LICENSE-danbooru-tags-data-zh")
+            })
+        );
         return Ok(());
     }
     let input = args.next().context(USAGE)?;

@@ -2695,6 +2695,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "huige-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "huige-core",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "huige-core"
 version = "0.1.0"
 dependencies = [
@@ -2714,6 +2724,7 @@ dependencies = [
  "gpui",
  "gpui-component",
  "huige-agent",
+ "huige-cli",
  "huige-core",
  "image",
  "resvg",

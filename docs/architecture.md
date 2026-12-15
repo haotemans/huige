@@ -4,12 +4,13 @@
 
 | 包 | 已实现的职责 |
 | --- | --- |
-| 根目录 `huige-gpui-poc` | 桌面 UI/CLI 入口、交互与界面组装，调用 Core 和 Agent |
+| 根目录 `huige-gpui-poc` | GPUI 界面与交互，调用 Core 和 Agent；原 CLI 调用转发给 `huige-cli` |
+| `apps/cli` / `huige-cli` | 无 GUI 的独立命令入口，复用 Core 的项目、素材、标签和审批逻辑；不依赖 GPUI 或 API Provider |
 | `huige-core` | 项目状态、存储、分镜提案校验、应用与撤销；不依赖 HTTP 客户端 |
 | `huige-agent` | 管理多轮对话上下文，按工作区限制工具，返回文字回复或待审批提案 |
 | `huige-provider` | 不依赖其他绘格 crate；兼容 Chat Completions 的 HTTPS 传输、鉴权、超时和响应校验 |
 
-依赖方向：应用 → Core／Agent；Agent → Core／Provider。画布、渲染、存储 crate、通用 Agent Runtime、Skills 引擎及其他工作区仍未独立，不建空壳占位。
+依赖方向：桌面 → Core／Agent／CLI 命令入口；CLI → Core；Agent → Core／Provider。CLI 不链接桌面框架，桌面的示例 PNG 渲染目前仍留在桌面。画布、渲染、存储 crate、通用 Agent Runtime、Skills 引擎及其他工作区仍未独立，不建空壳占位。
 
 - 四个工作空间：插画、漫画、风格实验室、资产中心。
 - 本地数据，无账号、云同步、遥测。在线生图及 Agent API 仅发送必要数据。资产中心的图片原件、缩略图和元数据按条目本地存储，GUI 与 CLI 通过同一个 Core 图库接口读写。
@@ -19,4 +20,4 @@
 - 推理进程隔离；原生后端框架和 GPU 调度需实测。
 - Core 不调用 API；创作 Agent 单幕规划使用 Provider 的文本 API。生图与本地推理适配未接入。
 
-测试：`cargo test --locked -p huige-core -p huige-agent -p huige-provider`。Windows CI 另从 Actions 下载便携产物，运行 `--data-dir` 验证包内数据目录；这不等于 GUI 实机验收。
+测试：`cargo test --locked -p huige-core -p huige-agent -p huige-provider -p huige-cli`。Windows CI 另从 Actions 下载便携产物，运行两个 EXE 的 `--data-dir` 及独立 CLI 的 `agent snapshot` 验证包内数据目录；这不等于 GUI 实机验收。

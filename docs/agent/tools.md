@@ -5,12 +5,12 @@
 | 工具 | 行为 |
 | --- | --- |
 | `lookup_tag` | 支持 `artist`、`character`、`general`，通过内置词库和可选 SQLite 索引按中文、原名或别名搜索，最多 12 条。不查询网络。 |
-| `read_selected_panel` | 读取宿主选中的漫画分镜、对白与版本。模型不传分镜 ID，也不能改变选择。顶栏 Agent 的「读取对白」使用这个入口。独立 CLI 从一致快照读取最近保存的选择。示例返回对白和格版本，自建分镜返回备注和工作室版本。未选中时报错。 |
+| `read_selected_panel` | 读取宿主选中的漫画分镜、对白与版本。模型不传分镜 ID，也不能改变选择。顶栏 Agent 的「读取对白」使用这个入口。独立 CLI 从一致快照读取最近保存的选择。示例保留 `status: panel`、`panel`、对白 `text` 和格 `revision`；自建分镜明确返回 `status: story_panel`、`scene`、`panel`、备注 `note` 和工作室 `version`，不把备注当对白。未选中时报错。 |
 | `submit_prompt_draft` | 返回待用户确认的草稿；不修改画布、模型设置或提示词，不出图。正向必填，`negative` 省略时保留原负面；显式空串代表确认时可清空。 |
 
 本地「写提示词」预览使用同一草稿校验。点击「应用」之前不会改变生成面板，模型要一致，草稿与当前提示词也必须与预览时一致，否则要求重新预览。应用不会发送出图任务。
 
-CLI 是给开发者与本地 Agent 使用的工具入口，你日常仍使用 GUI：
+CLI 是给开发者与本地 Agent 使用的工具入口，你日常仍使用 GUI。Windows 便携包可运行同目录的 `huige-cli.exe`；以下旧命令仍兼容。独立 CLI 不链接 GPUI，不启动窗口。
 
 ```powershell
 .\huige.exe agent tools
@@ -37,13 +37,15 @@ $s = .\huige.exe agent snapshot | ConvertFrom-Json
 ```powershell
 $s = .\huige.exe agent snapshot | ConvertFrom-Json
 $s = .\huige.exe agent apply $s.version '{"op":"prompt","positive":"purple lotus","negative":"fog"}' --approve | ConvertFrom-Json
-.\huige.exe agent apply $s.version '{"op":"undo"}' --approve
+.\huige.exe agent apply $s.version (ConvertTo-Json -Compress @{op="undo_revision";version=$s.version}) --approve
 ```
 
 幕和格都从 1 开始。其他命令如下。
 
 | JSON | 作用 |
 | --- | --- |
+| `{"op":"undo_revision","version":7}` | 只撤销指定的第 7 版事件；目标不是最新可撤销记录则拒绝，不碰之后的手动修改。外层版本仍须是最新快照；单纯切换选中格不会挡住指定撤销。 |
+| `{"op":"undo"}` | 兼容原命令，总是撤销当前最新一条可撤销记录，不适合撤销指定的 Agent 修改。 |
 | `{"op":"add_scene"}` | 新增一幕及首格 |
 | `{"op":"add_panel","scene":1}` | 在第一幕追加一格 |
 | `{"op":"note","scene":1,"panel":1,"text":"夜景"}` | 保存自建分镜备注 |
@@ -51,3 +53,24 @@ $s = .\huige.exe agent apply $s.version '{"op":"prompt","positive":"purple lotus
 | `{"op":"select","selected":{"scene":1,"panel":1}}` | 选择自建分镜。省略 scene 选择示例，selected 为 null 清除共享选择 |
 
 `--approve` 表示受信任宿主声明已获批准，无法验证操作者身份。不要向模型开放任意命令行。云团仍默认只读。详见 [ADR 0003](../adr/0003-studio-sync.md)。
+
+## 漫画备注的持久化审批
+
+这是一条供 CLI 和未来 UI 接入的 Rust Core 路径，当前 GPUI 对话栏尚未换用它。
+以下命令不是模型可直接调用的工具。例子假定第二幕第一格已存在：
+
+```powershell
+$s = .\huige.exe agent snapshot | ConvertFrom-Json
+$p = .\huige.exe agent comic-note stage $s.version 2 1 '新备注' | ConvertFrom-Json
+.\huige.exe agent comic-note pending
+# 用户明确确认之后才执行：
+$r = .\huige.exe agent comic-note approve $s.version $p.id --approve | ConvertFrom-Json
+.\huige.exe agent comic-note receipt $p.id
+# 撤销前重新读取工作室当前版本：
+$s = .\huige.exe agent snapshot | ConvertFrom-Json
+.\huige.exe agent comic-note undo $s.version $r.id --approve
+```
+
+用 `comic-note discard <ID> --approve` 丢弃；只清指定的未确认提案。读取 `pending` 或
+`receipt` 不写画布、不请求模型。同一次确认的重试返回原来的 `applied_version`，不是当前版本。
+若原幕已修改，拒绝确认并保留预览。若随后保存了另一项可撤销改动，拒绝误撤后来的改动。
