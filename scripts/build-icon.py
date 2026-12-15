@@ -1,20 +1,29 @@
-"""Render the approved 57 icon into a multi-size Windows ICO."""
+"""Export the approved app artwork as a multi-size Windows icon."""
 from pathlib import Path
-from PIL import Image, ImageDraw
-import xml.etree.ElementTree as ET
 
-root = Path(__file__).resolve().parents[1]
-svg = ET.parse(root / "assets/huige.svg").getroot()
-colors = [node.attrib["fill"] for node in svg]
-assert len(colors) == 7
-s = 8
-im = Image.new("RGBA", (128*s, 128*s))
-d = ImageDraw.Draw(im)
-def box(*coords):
-    return tuple(v*s for v in coords)
-d.rounded_rectangle(box(0,0,128,128), radius=22*s, fill=colors[0])
-d.rounded_rectangle(box(20,20,108,108), radius=22*s, fill=colors[1])
-for (start,end), color in zip([(180,270),(270,360),(0,90),(90,180)], colors[2:6]):
-    d.pieslice(box(30,30,98,98), start, end, fill=color)
-d.ellipse(box(48,48,80,80), fill=colors[6])
-im.resize((256,256), Image.Resampling.LANCZOS).save(root / "assets/huige.ico", sizes=[(n,n) for n in (16,24,32,48,64,128,256)])
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "assets/huige-app-icon.png"
+DEST = ROOT / "assets/huige.ico"
+SIZES = {(n, n) for n in (16, 24, 32, 48, 64, 128, 256)}
+
+
+def main():
+    with Image.open(SOURCE) as source:
+        if source.mode != "RGBA" or source.width != source.height or source.width < 256:
+            raise ValueError("Expected square RGBA app artwork at least 256 pixels wide")
+        corners = [(0, 0), (source.width - 1, 0), (0, source.height - 1),
+                   (source.width - 1, source.height - 1)]
+        if any(source.getpixel(point)[3] != 0 for point in corners):
+            raise ValueError("App artwork must have transparent corners")
+        source.save(DEST, format="ICO", sizes=sorted(SIZES))
+    with Image.open(DEST) as icon:
+        if icon.ico.sizes() != SIZES:
+            raise ValueError("Generated ICO does not contain every required size")
+        for size in SIZES:
+            icon.ico.getimage(size).load()
+
+
+if __name__ == "__main__":
+    main()

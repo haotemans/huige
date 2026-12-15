@@ -12,7 +12,7 @@
 
 - UI 默认白色浅色主题，简体中文，柔和淡紫强调，统一主题 Token、细边框、小圆角、紧凑专业布局；深色仅未来可选。云团暂停界面开发。
 
-- APP 品牌图标采用确认的 57 号色环 SVG，白底柔彩，无文字；Windows CI 生成多尺寸 ICO 并嵌入 EXE。
+- APP 品牌图标采用定稿「云团画云」柔彩版（`assets/huige-app-icon.png`）；Windows CI 生成多尺寸 ICO 并嵌入 EXE。工作区导航图标不随品牌图标变更。
 
 ## GitHub Actions 编译与产物调试（必须）
 - 每次改动可运行代码后，用 GitHub Actions 对当前分支或 PR 的目标提交运行核心测试并构建目标平台；Windows 使用「Windows EXE」工作流。构建失败先查日志、修复并重跑，不用旧包替代失败的提交。
