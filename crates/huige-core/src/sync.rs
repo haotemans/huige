@@ -11,7 +11,10 @@ use crate::{
     storage::LocalStore,
     storyboard::Storyboard,
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+
+mod comic_approval;
+pub use comic_approval::{ComicNoteApproval, ComicNotePreview};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{Error, Result},
@@ -47,6 +50,17 @@ pub struct Snapshot {
     pub board: Storyboard,
 }
 impl Snapshot {
+    pub fn selected_story_note(&self) -> Option<(usize, usize, &str)> {
+        let selection = self.text.selected?;
+        let scene = selection.scene?;
+        let note = self
+            .board
+            .scenes()
+            .get(scene.checked_sub(1)?)?
+            .panels
+            .get(selection.panel.checked_sub(1)?)?;
+        Some((scene, selection.panel, note))
+    }
     pub fn selected(&self) -> Option<(usize, Dialogue)> {
         let s = self.text.selected?;
         let p = s.panel.checked_sub(1)?;
@@ -97,6 +111,10 @@ pub enum Command {
         selected: Option<Selection>,
     },
     Undo,
+    /// Undo only the named event, and only if it is still at the top of the undo stack.
+    UndoRevision {
+        version: i64,
+    },
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Event {
@@ -136,7 +154,15 @@ impl Store {
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS storyboard(id INTEGER PRIMARY KEY,payload TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS studio(id INTEGER PRIMARY KEY,payload TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS events(version INTEGER PRIMARY KEY,event TEXT NOT NULL,inverse TEXT);",
+ CREATE TABLE IF NOT EXISTS events(version INTEGER PRIMARY KEY,event TEXT NOT NULL,inverse TEXT);
+ CREATE TABLE IF NOT EXISTS comic_note_approvals(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pending TEXT,
+    applied_version INTEGER UNIQUE,
+    CHECK(pending IS NULL OR applied_version IS NULL)
+ );
+ CREATE UNIQUE INDEX IF NOT EXISTS one_pending_comic_note
+    ON comic_note_approvals ((1)) WHERE pending IS NOT NULL;",
         )
         .map_err(Error::other)?;
         Ok(Self(db))
@@ -205,25 +231,46 @@ impl Store {
         &mut self,
         version: Option<i64>,
         expected: Option<&Storyboard>,
-        mut change: Change,
+        change: Change,
         origin: Origin,
     ) -> Result<Snapshot> {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(Error::other)?;
-        let mut state = Self::read(&tx)?;
+        let state = Self::commit_inside(&tx, version, expected, change, origin)?;
+        tx.commit().map_err(Error::other)?;
+        Ok(state)
+    }
+
+    fn commit_inside(
+        tx: &Transaction<'_>,
+        version: Option<i64>,
+        expected: Option<&Storyboard>,
+        mut change: Change,
+        origin: Origin,
+    ) -> Result<Snapshot> {
+        let mut state = Self::read(tx)?;
         if version.is_some_and(|v| v != state.version)
             || expected.is_some_and(|b| b != &state.board)
         {
             return Err(conflict());
         }
         let mut undo_of = None;
-        if matches!(change, Change::Edit(Command::Undo)) {
+        if let Change::Edit(Command::Undo | Command::UndoRevision { .. }) = &change {
+            let target = match &change {
+                Change::Edit(Command::UndoRevision { version }) => Some(*version),
+                _ => None,
+            };
             let (id,raw):(i64,String)=tx.query_row(
                 "SELECT version,inverse FROM events WHERE inverse IS NOT NULL ORDER BY version DESC LIMIT 1",
                 [], |r|Ok((r.get(0)?,r.get(1)?))
             ).optional().map_err(Error::other)?.ok_or_else(||Error::other("没有可撤销的修改"))?;
+            if target.is_some_and(|target| target != id) {
+                return Err(Error::other(
+                    "目标修改不再是最近一条可撤销记录，未改动工作室",
+                ));
+            }
             change = serde_json::from_str(&raw)?;
             undo_of = Some(id);
         }
@@ -305,7 +352,9 @@ impl Store {
                     }
                     Some(Change::Board(before))
                 }
-                Command::Undo => return Err(Error::other("无效撤销记录")),
+                Command::Undo | Command::UndoRevision { .. } => {
+                    return Err(Error::other("无效撤销记录"));
+                }
             },
         };
         if matches!(
@@ -313,7 +362,7 @@ impl Store {
             Change::Board(_)
                 | Change::Edit(Command::Note { .. } | Command::AddScene | Command::AddPanel { .. })
         ) {
-            state.board.write(&tx)?;
+            state.board.write(tx)?;
             if state.selected().is_none() {
                 state.text.selected = None;
             }
@@ -348,7 +397,6 @@ impl Store {
             params![state.version, serde_json::to_string(&event)?, inverse],
         )
         .map_err(Error::other)?;
-        tx.commit().map_err(Error::other)?;
         Ok(state)
     }
 }

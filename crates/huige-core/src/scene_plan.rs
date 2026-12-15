@@ -6,7 +6,8 @@ use crate::panel_canvas::PanelCanvas;
 const MAX_NEW: usize = 12;
 const MAX_DETAIL: usize = 1_500;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SceneSnapshot {
     pub(crate) index: usize,
     pub(crate) notes: Vec<String>,

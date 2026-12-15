@@ -6,7 +6,7 @@ use gpui_component::{
     input::Input,
 };
 use huige_core::{
-    agent_tools::{EmptyArgs, ToolCall, ToolContext, ToolResult, dispatch},
+    agent_tools::{EmptyArgs, SelectedPanel, ToolCall, ToolContext, ToolResult, dispatch},
     skills::{Skill, SkillResult},
 };
 
@@ -89,7 +89,7 @@ impl Studio {
         let draft = self.agent_input.read(cx).value();
         if matches!(action, LocalSkill::Read) {
             let selected = (self.workspace == Workspace::Comic && self.storyboard.current.is_none())
-                .then(|| self.storyboard.text.dialogues.inspect(panel).ok().map(|snapshot| (panel, snapshot))).flatten();
+                .then(|| self.storyboard.text.dialogues.inspect(panel).ok().map(|dialogue| SelectedPanel::Sample { index: panel, dialogue })).flatten();
             let message: SharedString = match dispatch(ToolCall::ReadSelectedPanel(EmptyArgs {}),
                 ToolContext { catalog: None, selected }) {
                 Ok(ToolResult::Panel { panel, text, .. }) => format!("第 {panel} 格 · {text}").into(),
