@@ -1,23 +1,38 @@
 use anyhow::{Context, Result, bail, ensure};
 use huige_core::sync::{Origin, Store};
 use huige_core::{
-    agent_tools::{SelectedPanel, ToolCall, ToolContext, dispatch, tool_registry},
+    agent_tools::{SelectedPanel, ToolCall, ToolContext, dispatch, prompt, tool_registry},
     tags::TagCatalog,
 };
 use std::ffi::OsString;
 
 pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
-    const USAGE: &str = "用法: huige agent tools | tool-call <JSON> | snapshot | events <版本> | watch <版本> | apply <版本> <JSON> --approve | comic-note <操作>";
+    const USAGE: &str = "用法: huige agent tools [--prompt-only] | tool-call <JSON> | tool-call - --prompt-only | snapshot | events <版本> | watch <版本> | apply <版本> <JSON> --approve | comic-note <操作>";
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("tools") => {
-            ensure!(args.next().is_none(), "{USAGE}");
-            println!("{}", serde_json::to_string_pretty(&tool_registry())?);
+            let registry = match args.next().as_deref() {
+                None => tool_registry(),
+                Some(flag) if flag == "--prompt-only" && args.next().is_none() => {
+                    prompt::registry()
+                }
+                _ => bail!("{USAGE}"),
+            };
+            println!("{}", serde_json::to_string_pretty(&registry)?);
         }
         Some("tool-call") => {
             let json = args.next().context(USAGE)?;
+            if json == "-" {
+                // Keep prompt text out of the process list. Only the host selects the profile.
+                ensure!(
+                    args.next().as_deref() == Some("--prompt-only".as_ref())
+                        && args.next().is_none(),
+                    "{USAGE}"
+                );
+                return prompt_call();
+            }
+            ensure!(args.next().is_none(), "{USAGE}");
             let call: ToolCall =
                 serde_json::from_str(json.to_str().context("工具调用必须为 UTF-8")?)?;
-            ensure!(args.next().is_none(), "{USAGE}");
             let catalog = if matches!(&call, ToolCall::LookupTag(_)) {
                 Some(TagCatalog::with_bundled(&TagCatalog::default_path()?)?)
             } else {
@@ -107,6 +122,22 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
         }
         _ => bail!("{USAGE}"),
     }
+    Ok(())
+}
+
+fn prompt_call() -> Result<()> {
+    use std::io::Read;
+    const LIMIT: u64 = 256 * 1024;
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= LIMIT, "提示词工具请求过大");
+    let call = prompt::decode(&bytes).map_err(anyhow::Error::msg)?;
+    let snapshot = Store::local_prompt_snapshot()?;
+    let reply = prompt::dispatch(call, &snapshot).map_err(anyhow::Error::msg)?;
+    println!("{}", serde_json::to_string(&reply)?);
     Ok(())
 }
 

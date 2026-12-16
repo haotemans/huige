@@ -1,13 +1,18 @@
 //! Local creation-session history. Never sent to a model.
 use rusqlite::{Connection, params};
 use std::{fs, io, path::Path};
+
+pub mod thread;
+
 const LIMIT: usize = 32;
+const MAX_CHATS: i64 = 20;
+
 pub fn load(path: &Path) -> io::Result<Vec<String>> {
     if !path.try_exists()? {
         return Ok(Vec::new());
     }
-    let db =
-        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(io::Error::other)?;
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(io::Error::other)?;
     let mut q = db.prepare("SELECT entry FROM journal ORDER BY id ASC LIMIT ?1").map_err(io::Error::other)?;
     let rows = q.query_map([LIMIT as i64], |r| r.get(0)).map_err(io::Error::other)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(io::Error::other)
@@ -55,7 +60,8 @@ pub struct Transcript {
 pub fn save_chat(path: &Path, id: Option<i64>, transcript: &Transcript) -> io::Result<i64> {
     fs::create_dir_all(path.parent().ok_or_else(|| io::Error::other("缺少会话目录"))?)?;
     let mut db = Connection::open(path).map_err(io::Error::other)?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(io::Error::other)?;
+    let tx =
+        db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(io::Error::other)?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY AUTOINCREMENT, transcript TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY,entry TEXT NOT NULL);",
@@ -71,8 +77,11 @@ pub fn save_chat(path: &Path, id: Option<i64>, transcript: &Transcript) -> io::R
     } else {
         id.unwrap()
     };
-    tx.execute("DELETE FROM chats WHERE id NOT IN (SELECT id FROM chats ORDER BY id DESC LIMIT 20)", [])
-        .map_err(io::Error::other)?;
+    tx.execute(
+        "DELETE FROM chats WHERE id NOT IN (SELECT id FROM chats ORDER BY id DESC LIMIT ?1)",
+        [MAX_CHATS],
+    )
+    .map_err(io::Error::other)?;
     tx.commit().map_err(io::Error::other)?;
     Ok(id)
 }
@@ -81,14 +90,14 @@ pub fn chats(path: &Path) -> io::Result<Vec<Transcript>> {
     if !path.try_exists()? {
         return Ok(Vec::new());
     }
-    let db =
-        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(io::Error::other)?;
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(io::Error::other)?;
     if !db.table_exists(None, "chats").map_err(io::Error::other)? {
         return Ok(Vec::new());
     }
     let mut query =
-        db.prepare("SELECT transcript FROM chats ORDER BY id DESC LIMIT 20").map_err(io::Error::other)?;
-    let rows = query.query_map([], |row| row.get::<_, String>(0)).map_err(io::Error::other)?;
+        db.prepare("SELECT transcript FROM chats ORDER BY id DESC LIMIT ?1").map_err(io::Error::other)?;
+    let rows = query.query_map([MAX_CHATS], |row| row.get::<_, String>(0)).map_err(io::Error::other)?;
     rows.map(|row| Ok(serde_json::from_str(&row.map_err(io::Error::other)?)?)).collect()
 }
 

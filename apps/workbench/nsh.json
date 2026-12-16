@@ -1,0 +1,14 @@
+{
+  "name": "Huige",
+  "id": "com.haotemans.huige",
+  "version": "0.1.0",
+  "build": 1,
+  "appearance": "light",
+  "window": {
+    "title": "绘格",
+    "defaultSize": { "width": 1180, "height": 790 }
+  },
+  "dependencies": {
+    "huige-native": { "path": "ext/huige-native" }
+  }
+}

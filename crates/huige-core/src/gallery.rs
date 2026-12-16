@@ -1,3 +1,5 @@
+pub mod mount;
+
 use std::{
     fmt, fs, io,
     path::{Path, PathBuf},

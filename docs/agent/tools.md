@@ -1,6 +1,6 @@
 # Agent Tools：本地工具边界
 
-绘格提供三个类型化工具，统一经 Rust Core 分派。工具本身不授予 Shell、出图或直接写入权限。
+绘格默认提供三个类型化工具，统一经 Rust Core 分派。工具本身不授予 Shell、出图或直接写入权限。
 
 | 工具 | 行为 |
 | --- | --- |
@@ -19,6 +19,24 @@ CLI 是给开发者与本地 Agent 使用的工具入口，你日常仍使用 GU
 ```
 
 第二条依赖已安装的离线词库。第三条只输出 `needs_user_approval`，不会在另一个窗口中创建草稿或改变状态。对话栏根据当前工作区单独提供受限工具，见[创作助手](scene-planner.md)。模型不能调用 CLI 的批准写入接口。
+
+## 只读提示词工具（宿主按需选择）
+
+需要协助写词时，宿主可以只提供以下两个工具，**不要把完整 CLI、整库快照或执行命令的权限交给模型**。原 `agent tools` 和 `agent tool-call <JSON>` 的默认三项不变；不合并两个注册表。此模式不打开网络、不写数据库、不登记或批准提案、不入队。它不是身份认证、远程 MCP 或沙箱。
+
+- `read_current_prompt`：只返回已保存的正面词、负面词、工作室版本和结果类型。不返回分镜、历史、路径或撤销目标。读取当前单工作室，**不包括**未保存输入、模型标识、其他项目或会话。宿主必须先核对数据目录、目标及读取许可；允许本地读取不代表允许发送给云端。
+- `preview_prompt_draft`：按原样带回上一次读取的十进制字符串 `version`，用作 `expectedVersion`。旧版本拒绝，即使变动来自分镜。重新读取后需重新核对差异，不得自动换新版本重放。复用既有草稿校验：正向去除首尾空白后非空，每个字段最多 16 KiB UTF-8；负向省略表示保留、空串表示建议清空、`null` 无效。`model` 是草稿目标，不证明用户已选该模型。成功返回 `status: preview` 及校验后的草稿，并非编辑器写入回执。随后宿主如有写入权限，仍须重新核对目标、模型、权限与版本，走[同步接口](prompt-sync.md)。
+
+独立 CLI 只从标准输入读取一条 UTF-8 JSON（最多 256 KiB），按 EOF 结束。以下为 PowerShell 7.3+ 示例，实际集成可直接用 Rust 的 `agent_tools::prompt::{registry, decode, dispatch}`，将宿主授权的最新 `PromptSnapshot` 传给 `dispatch`。不要记录请求、原始提示词或工具返回正文。
+
+```powershell
+.\huige-cli.exe agent tools --prompt-only
+$s = '{"name":"read_current_prompt","arguments":{}}' | .\huige-cli.exe agent tool-call - --prompt-only | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw "请先在绘格保存提示词" }
+@{name="preview_prompt_draft";arguments=@{expectedVersion=$s.version;model="anima";positive="rainy street"}} | ConvertTo-Json -Compress | .\huige-cli.exe agent tool-call - --prompt-only
+```
+
+`Store::local_prompt_snapshot()` 使用只读 SQLite 连接，在同一读事务中验证当前结构并读取状态。不创建目录或数据库、不做旧库升级；文件缺失、版本不适配、编辑状态未保存时均报错。先在可信绘格宿主中正常打开、升级和保存。复测：`cargo test --locked -p huige-core --lib agent_tools::prompt` 和 `cargo test --locked -p huige-cli --test prompt_tools`（隔离便携目录、真实 CLI 进程，并非 Windows GUI 实测）。
 
 ## 跨进程读写
 

@@ -1,0 +1,16 @@
+[package]
+name = "huige-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+nsh-core = "=0.9.0"
+huige-core = { path = "../../../../crates/huige-core" }
+huige-agent = { path = "../../../../crates/huige-agent" }
+
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3"

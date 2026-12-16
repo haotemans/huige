@@ -1,6 +1,6 @@
 # 绘格工程骨架
 
-保留 GPUI 原型。Cargo workspace 统一用根目录锁文件。当前不是全量拆分，已落地的边界是：
+保留 GPUI 作为回退；新的 Native Shell 工作台单独建设，参见 [迁移 ADR](adr/0005-native-shell-workbench.md) 与 [HUIGE32 执行表](huige32/EXECUTION.md)。现有 Cargo workspace 统一用根目录锁文件。当前不是全量拆分，已落地的边界是：
 
 | 包 | 已实现的职责 |
 | --- | --- |

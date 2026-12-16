@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "huige-native",
+      "version": "0.1.0",
+      "path": "ext/huige-native",
+      "module": "huige-native"
+    }
+  ]
+}

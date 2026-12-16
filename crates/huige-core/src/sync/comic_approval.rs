@@ -1,9 +1,12 @@
 //! Framework-neutral, explicitly approved writeback for one custom storyboard note.
-use super::{Change, Command, Origin, Store, conflict, index, invalid};
+use super::{Change, Command, Event, Origin, Store, conflict, index, invalid};
 use crate::scene_plan::SceneSnapshot;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::io::{Error, Result};
+
+mod proof;
+pub(super) use proof::{legacy_before, validate_link};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ComicNotePreview {
@@ -51,21 +54,36 @@ fn exists(id: i64, row: Option<ComicNoteApproval>) -> Result<ComicNoteApproval> 
 }
 
 fn receipt(db: &Connection, id: i64) -> Result<Option<ComicNoteApproval>> {
-    db.query_row(
-        "SELECT a.applied_version, e.inverse IS NULL
+    type Applied = (i64, String, Option<String>, Option<String>);
+    let row: Option<Applied> = db
+        .query_row(
+            "SELECT a.applied_version, e.event, e.inverse, json_extract(e.event,'$.comic_note_approval')
            FROM comic_note_approvals a
-           JOIN events e ON e.version=a.applied_version WHERE a.id=?1",
-        [id],
-        |r| {
-            Ok(ComicNoteApproval {
-                id,
-                applied_version: r.get(0)?,
-                undone: r.get(1)?,
-            })
-        },
-    )
-    .optional()
-    .map_err(Error::other)
+           LEFT JOIN events e ON e.version=a.applied_version WHERE a.id=?1 AND a.pending IS NULL",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+        .map_err(Error::other)?;
+    row.map(|(applied_version, raw, inverse, witness)| {
+        let inverse = inverse.as_deref().map(serde_json::from_str).transpose()?;
+        validate_link(
+            Some(id),
+            applied_version,
+            &serde_json::from_str(&raw)?,
+            inverse.as_ref(),
+            witness.as_deref(),
+        )?;
+        if witness.is_none() {
+            proof::validate_order(db)?;
+        }
+        Ok(ComicNoteApproval {
+            id,
+            applied_version,
+            undone: inverse.is_none(),
+        })
+    })
+    .transpose()
 }
 
 impl Store {
@@ -130,8 +148,11 @@ impl Store {
 
     /// Read-only recovery, including after process restart. Does not call a provider.
     pub fn pending_comic_note(&self) -> Result<Option<ComicNotePreview>> {
-        let row: Option<(i64, String)> = self
-            .0
+        Self::read_pending_comic_note(&self.0)
+    }
+
+    pub(super) fn read_pending_comic_note(db: &Connection) -> Result<Option<ComicNotePreview>> {
+        let row: Option<(i64, String)> = db
             .query_row(
                 "SELECT id,pending FROM comic_note_approvals WHERE pending IS NOT NULL",
                 [],
@@ -207,6 +228,13 @@ impl Store {
         if state.board.scene_snapshot(index(scene)?)? != row.before {
             return Err(Error::other("原分镜已改变，未写入提案"));
         }
+        let witness = proof::Witness {
+            receipt_id: id,
+            scene,
+            panel: row.panel,
+            before: row.before.notes()[row.panel - 1].clone(),
+            after: row.after.clone(),
+        };
         let applied = Self::commit_inside(
             &tx,
             Some(version),
@@ -226,6 +254,7 @@ impl Store {
             params![applied.version, id],
         )
         .map_err(Error::other)?;
+        proof::store_witness(&tx, applied.version, witness)?;
         before_commit();
         tx.commit().map_err(Error::other)?;
         Ok(ComicNoteApproval {

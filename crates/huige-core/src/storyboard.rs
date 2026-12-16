@@ -1,4 +1,5 @@
 //! Local storyboard outline. Sample-page artwork/dialogue are separate from user drafts.
+pub mod outline;
 use serde::{Deserialize, Serialize};
 use rusqlite::{Connection, OptionalExtension, params};
 use crate::panel_canvas::PanelCanvas;

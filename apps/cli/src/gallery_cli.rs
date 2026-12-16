@@ -4,10 +4,15 @@ use huige_core::image_parameters::NovelAiImageParameters;
 use std::{ffi::OsString, path::Path};
 
 pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
-    let usage = "用法: huige gallery list <materials|outputs> | import <image> | save-output <image> | settings <image.png>";
+    let usage = "用法: huige gallery list <materials|outputs> | import <image> | save-output <image> | settings <image.png> | provenance <image.png>";
     let action = args.next().context(usage)?;
     let value = args.next().context(usage)?;
     ensure!(args.next().is_none(), "{usage}");
+    if action == "provenance" {
+        let inspection = NovelAiImageParameters::inspect_png(Path::new(&value));
+        println!("{}", serde_json::to_string(&inspection.provenance)?);
+        return Ok(());
+    }
     if action == "settings" {
         println!(
             "{}",

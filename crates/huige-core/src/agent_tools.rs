@@ -1,4 +1,6 @@
 //! Provider-neutral tool boundary. Tool calls return data or a proposal, never a canvas write.
+pub mod prompt;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -59,6 +61,18 @@ pub enum ToolResult {
     NeedsUserApproval { draft: PromptDraft },
 }
 
+fn prompt_draft_parameters() -> Value {
+    json!({
+        "type": "object", "additionalProperties": false, "required": ["model", "positive"],
+        "properties": {
+            "model": {"type": "string", "enum": ["anima", "novelai"]},
+            "positive": {"type": "string", "minLength": 1, "maxLength": 16384},
+            "negative": {"type": "string", "maxLength": 16384,
+                "description": "省略保留现有负面提示词；明确传空字符串表示确认后清空。"}
+        }
+    })
+}
+
 pub fn tool_registry() -> Value {
     json!([
         {
@@ -80,15 +94,7 @@ pub fn tool_registry() -> Value {
         {
             "name": "submit_prompt_draft",
             "description": "提交用户待确认的正负提示词草稿；不会修改生成参数或出图。",
-            "parameters": {
-                "type": "object", "additionalProperties": false, "required": ["model", "positive"],
-                "properties": {
-                    "model": {"type": "string", "enum": ["anima", "novelai"]},
-                    "positive": {"type": "string", "minLength": 1, "maxLength": 16384},
-                    "negative": {"type": "string", "maxLength": 16384,
-                        "description": "省略保留现有负面提示词；明确传空字符串表示确认后清空。"}
-                }
-            }
+            "parameters": prompt_draft_parameters()
         }
     ])
 }

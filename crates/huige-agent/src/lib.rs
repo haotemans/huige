@@ -1,5 +1,6 @@
-//! Creation tasks: build scoped input, call a provider, and return unwritten proposals.
+//! Creation tasks return unwritten proposals; intent exposes the trusted host boundary.
 pub mod creation_task;
+pub mod intent;
 use huige_core::scene_plan::{ScenePlan, SceneSnapshot};
 use huige_provider::{ChatCompletions, TextProvider};
 use serde::Deserialize;

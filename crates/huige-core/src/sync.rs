@@ -14,7 +14,14 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 mod comic_approval;
+pub mod generation;
+mod migrations;
+mod prompt;
+mod prompt_history;
+pub mod prompt_recovery;
 pub use comic_approval::{ComicNoteApproval, ComicNotePreview};
+pub use prompt::{PromptChanges, PromptEvent, PromptPatch, PromptSnapshot};
+pub use prompt_history::{PromptRevision, RevisionText};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{Error, Result},
@@ -148,23 +155,10 @@ impl Store {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let db = Connection::open(path).map_err(Error::other)?;
+        let mut db = Connection::open(path).map_err(Error::other)?;
         db.busy_timeout(std::time::Duration::from_millis(250))
             .map_err(Error::other)?;
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS storyboard(id INTEGER PRIMARY KEY,payload TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS studio(id INTEGER PRIMARY KEY,payload TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS events(version INTEGER PRIMARY KEY,event TEXT NOT NULL,inverse TEXT);
- CREATE TABLE IF NOT EXISTS comic_note_approvals(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    pending TEXT,
-    applied_version INTEGER UNIQUE,
-    CHECK(pending IS NULL OR applied_version IS NULL)
- );
- CREATE UNIQUE INDEX IF NOT EXISTS one_pending_comic_note
-    ON comic_note_approvals ((1)) WHERE pending IS NOT NULL;",
-        )
-        .map_err(Error::other)?;
+        migrations::ensure(&mut db)?;
         Ok(Self(db))
     }
     fn version(db: &Connection) -> Result<i64> {
@@ -176,7 +170,7 @@ impl Store {
     pub fn changed(&self, version: i64) -> Result<bool> {
         Ok(Self::version(&self.0)? != version)
     }
-    fn read(db: &Connection) -> Result<Snapshot> {
+    fn read_text(db: &Connection) -> Result<TextState> {
         let raw: Option<String> = db
             .query_row("SELECT payload FROM studio WHERE id=1", [], |r| r.get(0))
             .optional()
@@ -185,9 +179,12 @@ impl Store {
             .map(|s| serde_json::from_str(&s))
             .transpose()?
             .unwrap_or_default();
+        Ok(text)
+    }
+    fn read(db: &Connection) -> Result<Snapshot> {
         Ok(Snapshot {
             version: Self::version(db)?,
-            text,
+            text: Self::read_text(db)?,
             board: Storyboard::read(db)?,
         })
     }
@@ -197,15 +194,30 @@ impl Store {
     }
     /// Read up to 128 committed events, strictly after the supplied cursor.
     pub fn events(&self, after: i64) -> Result<Vec<Event>> {
-        let mut stmt = self
-            .0
-            .prepare("SELECT event FROM events WHERE version>? ORDER BY version LIMIT 128")
+        let mut page = Vec::new();
+        Self::visit_events(&self.0, after, |event| page.push(event))?;
+        Ok(page)
+    }
+    /// Project one row at a time. Prompt-only observers should not retain up to
+    /// 128 complete, unrelated storyboard replacements while catching up.
+    fn visit_events(db: &Connection, after: i64, mut visit: impl FnMut(Event)) -> Result<()> {
+        let mut stmt = db
+            .prepare("SELECT version,event FROM events WHERE version>? ORDER BY version LIMIT 128")
             .map_err(Error::other)?;
-        let rows = stmt
-            .query_map([after], |r| r.get::<_, String>(0))
-            .map_err(Error::other)?;
-        rows.map(|row| Ok(serde_json::from_str(&row.map_err(Error::other)?)?))
-            .collect()
+        let mut rows = stmt.query([after]).map_err(Error::other)?;
+        while let Some(row) = rows.next().map_err(Error::other)? {
+            let version: i64 = row.get(0).map_err(Error::other)?;
+            let raw: String = row.get(1).map_err(Error::other)?;
+            let event: Event = serde_json::from_str(&raw)?;
+            if version != event.version {
+                return Err(Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "工作室事件版本与游标不一致",
+                ));
+            }
+            visit(event);
+        }
+        Ok(())
     }
     pub fn replace_board(
         &mut self,
@@ -243,6 +255,49 @@ impl Store {
         Ok(state)
     }
 
+    fn undo_entry(db: &Connection, text: &TextState) -> Result<Option<(i64, Change)>> {
+        let row: Option<(i64, String, String)> = db
+            .query_row(
+                "SELECT version,event,inverse FROM events WHERE inverse IS NOT NULL ORDER BY version DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(Error::other)?;
+        let Some((version, raw, undo)) = row else {
+            return Ok(None);
+        };
+        let invalid = || {
+            Error::new(
+                std::io::ErrorKind::InvalidData,
+                "撤销记录与原始修改或当前文本不一致",
+            )
+        };
+        let event: Event = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        let inverse: Change = serde_json::from_str(&undo).map_err(|_| invalid())?;
+        if version <= 0 || event.version != version || event.undo_of.is_some() {
+            return Err(invalid());
+        }
+        // No other prompt may have become effective since the top live prompt
+        // event. Later selection-only events and completed undos are allowed.
+        use Change::Edit;
+        use Command::Prompt;
+        match (&event.change, &inverse) {
+            (
+                Edit(Prompt { positive, negative }),
+                Edit(Prompt {
+                    positive: before_positive,
+                    negative: before_negative,
+                }),
+            ) if positive == &text.positive
+                && negative == &text.negative
+                && (positive, negative) != (before_positive, before_negative) => {}
+            (Edit(Prompt { .. }), _) | (_, Edit(Prompt { .. })) => return Err(invalid()),
+            _ => {}
+        }
+        Ok(Some((version, inverse)))
+    }
+
     fn commit_inside(
         tx: &Transaction<'_>,
         version: Option<i64>,
@@ -262,16 +317,15 @@ impl Store {
                 Change::Edit(Command::UndoRevision { version }) => Some(*version),
                 _ => None,
             };
-            let (id,raw):(i64,String)=tx.query_row(
-                "SELECT version,inverse FROM events WHERE inverse IS NOT NULL ORDER BY version DESC LIMIT 1",
-                [], |r|Ok((r.get(0)?,r.get(1)?))
-            ).optional().map_err(Error::other)?.ok_or_else(||Error::other("没有可撤销的修改"))?;
+            let (id, inverse) = Self::undo_entry(tx, &state.text)?
+                .ok_or_else(|| Error::other("没有可撤销的修改"))?;
             if target.is_some_and(|target| target != id) {
                 return Err(Error::other(
                     "目标修改不再是最近一条可撤销记录，未改动工作室",
                 ));
             }
-            change = serde_json::from_str(&raw)?;
+            Self::guard_comic_undo(tx, &state.board, id, &inverse)?;
+            change = inverse;
             undo_of = Some(id);
         }
         let old = state.text.clone();
@@ -380,7 +434,10 @@ impl Store {
             tx.execute("UPDATE events SET inverse=NULL WHERE version=?", [id])
                 .map_err(Error::other)?;
         }
-        state.version += 1;
+        state.version = state
+            .version
+            .checked_add(1)
+            .ok_or_else(|| Error::other("工作室版本已达上限"))?;
         let event = Event {
             version: state.version,
             origin,
